@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Subway Pixel Surfer - Balanced</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background: #111;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: 'Impact', 'Arial Black', sans-serif;
+            color: white;
+            overflow: hidden;
+            touch-action: none;
+        }
+        #gameContainer {
+            text-align: center;
+            position: relative;
+            width: 100%;
+            max-width: 360px;
+        }
+        .score-board {
+            font-size: 20px;
+            color: #ffeb3b;
+            text-shadow: 2px 2px #000;
+            margin-bottom: 5px;
+            display: flex;
+            justify-content: space-between;
+            padding: 0 10px;
+        }
+        canvas {
+            border: 4px solid #fff;
+            background: #222;
+            box-shadow: 0 0 25px rgba(255, 235, 59, 0.2);
+            max-width: 90vw;
+            max-height: 68vh;
+        }
+        #controls {
+            display: flex;
+            justify-content: space-between;
+            width: 90vw;
+            max-width: 360px;
+            margin-top: 10px;
+        }
+        .btn {
+            background: #ff5722;
+            border: 3px solid #fff;
+            color: white;
+            width: 48%;
+            padding: 15px 0;
+            font-size: 24px;
+            border-radius: 12px;
+            box-shadow: 0 4px #bf360c;
+        }
+        .btn:active {
+            transform: translateY(4px);
+            box-shadow: 0 0px #bf360c;
+        }
+        #gameOverScreen {
+            display: none;
+            position: absolute;
+            top: 45%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.95);
+            padding: 30px 20px;
+            border: 4px solid #ff5722;
+            border-radius: 15px;
+            width: 260px;
+            z-index: 10;
+        }
+        .restart-btn {
+            background: #4caf50;
+            color: white;
+            border: 2px solid #fff;
+            padding: 12px 25px;
+            font-size: 18px;
+            font-weight: bold;
+            cursor: pointer;
+            margin-top: 15px;
+            border-radius: 8px;
+        }
+    </style>
+</head>
+<body>
+
+<div id="gameContainer">
+    <div class="score-board">
+        <div>SCORE: <span id="scoreVal">0</span></div>
+        <div style="color: #ff9800;">HI-SCORE: <span id="highScoreVal">0</span></div>
+    </div>
+    <canvas id="gameCanvas" width="360" height="600"></canvas>
+    
+    <div id="controls">
+        <button class="btn" id="leftBtn">◀ LEFT</button>
+        <button class="btn" id="rightBtn">RIGHT ▶</button>
+    </div>
+
+    <div id="gameOverScreen">
+        <h2 style="color: #ff5722; margin: 0 0 10px 0; font-size: 32px;">CRASHED!</h2>
+        <p style="font-size: 20px; margin: 10px 0;">Final Score: <span id="finalScore" style="color:#ffeb3b;">0</span></p>
+        <button class="restart-btn" onclick="resetGame()">RUN AGAIN</button>
+    </div>
+</div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+const scoreVal = document.getElementById("scoreVal");
+const highScoreVal = document.getElementById("highScoreVal");
+const gameOverScreen = document.getElementById("gameOverScreen");
+const finalScore = document.getElementById("finalScore");
+
+// 3-Lane Settings
+const LANES = [60, 180, 300]; 
+let currentLane = 1; 
+
+let gameSpeed = 5.5; // Shuruat ki speed thodi kam ki hai smooth start ke liye
+let score = 0;
+let highScore = localStorage.getItem("subway_hiScore") || 0;
+highScoreVal.innerText = highScore;
+let isGameOver = false;
+
+// Player Properties
+let player = {
+    x: LANES[currentLane],
+    y: 480,
+    width: 44,
+    height: 75,
+    targetX: LANES[currentLane],
+    color: '#00bcd4'
+};
+
+let obstacles = [];
+let coins = [];
+let tracksY = 0;
+
+// Input Handling (Swipe & Touch)
+let touchStartX = 0;
+let touchEndX = 0;
+
+window.addEventListener('touchstart', e => touchStartX = e.changedTouches[0].screenX );
+window.addEventListener('touchend', e => {
+    touchEndX = e.changedTouches[0].screenX;
+    handleSwipe();
+});
+
+function handleSwipe() {
+    const swipeThreshold = 40;
+    if (touchEndX < touchStartX - swipeThreshold) movePlayerLeft();
+    else if (touchEndX > touchStartX + swipeThreshold) movePlayerRight();
+}
+
+document.getElementById("leftBtn").addEventListener("click", movePlayerLeft);
+document.getElementById("rightBtn").addEventListener("click", movePlayerRight);
+window.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowLeft" || e.key === "a") movePlayerLeft();
+    if (e.key === "ArrowRight" || e.key === "d") movePlayerRight();
+});
+
+function movePlayerLeft() {
+    if (currentLane > 0 && !isGameOver) { currentLane--; player.targetX = LANES[currentLane]; }
+}
+function movePlayerRight() {
+    if (currentLane < 2 && !isGameOver) { currentLane++; player.targetX = LANES[currentLane]; }
+}
+
+// Spawning Logic (Obstacles + Coins)
+function spawnSpree() {
+    // CHNAGE 1: Chance kam kiya (0.012) aur max obstacles screen par sirf 2 hi ho sakte hain ek sath
+    if (Math.random() < 0.012 && obstacles.length < 2) {
+        let lane = Math.floor(Math.random() * 3);
+        let x = LANES[lane];
+        
+        // CHANGE 2: Distance gap badha kar 350 pixel kar diya hai (Pehle 220 tha)
+        if (!obstacles.some(obs => obs.lane === lane && obs.y < 350)) {
+            let isTrain = Math.random() > 0.4;
+            obstacles.push({
+                x: x, y: -150, lane: lane, width: 44,
+                height: isTrain ? 120 : 50, // Trains ko thoda chota kiya hai
+                color: isTrain ? "#ff9800" : "#e91e63",
+                type: isTrain ? "train" : "barrier"
+            });
+        }
+    }
+
+    // Coin Spawning (Khule raste me coins zyada milenge)
+    if (Math.random() < 0.03 && coins.length < 4) {
+        let lane = Math.floor(Math.random() * 3);
+        let x = LANES[lane];
+        if (!obstacles.some(obs => obs.lane === lane && obs.y < 150) && !coins.some(c => c.lane === lane && c.y < 120)) {
+            coins.push({ x: x, y: -50, lane: lane, radius: 12 });
+        }
+    }
+}
+
+function update() {
+    if (isGameOver) return;
+
+    tracksY += gameSpeed;
+    if (tracksY >= 60) tracksY = 0;
+
+    // Fast and responsive lane switching
+    player.x += (player.targetX - player.x) * 0.28;
+
+    spawnSpree();
+
+    // Box parameters for accurate hitbox
+    let pLeft = player.x - player.width/2 + 4; // Subtly shrunk player hitbox for fair play
+    let pRight = player.x + player.width/2 - 4;
+
+    // Update Obstacles & Check Collisions
+    for (let i = obstacles.length - 1; i >= 0; i--) {
+        let o = obstacles[i];
+        o.y += gameSpeed;
+
+        let oLeft = o.x - o.width/2;
+        let oRight = o.x + o.width/2;
+
+        if (pLeft < oRight && pRight > oLeft && player.y < o.y + o.height && player.y + player.height > o.y) {
+            endGame();
+        }
+
+        if (o.y > canvas.height) {
+            obstacles.splice(i, 1);
+            score += 10;
+            scoreVal.innerText = score;
+            if (score % 150 === 0) gameSpeed += 0.4; // Speed slow slow badhegi ab
+        }
+    }
+
+    // Update Coins & Collection Check
+    for (let j = coins.length - 1; j >= 0; j--) {
+        let c = coins[j];
+        c.y += gameSpeed;
+
+        if (Math.abs(player.x - c.x) < player.width/2 + c.radius && Math.abs((player.y + player.height/2) - c.y) < player.height/2 + c.radius) {
+            coins.splice(j, 1);
+            score += 50; 
+            scoreVal.innerText = score;
+            continue;
+        }
+
+        if (c.y > canvas.height) {
+            coins.splice(j, 1);
+        }
+    }
+}
+
+function draw() {
+    ctx.fillStyle = "#1e1e24";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Render Tracks
+    LANES.forEach(laneX => {
+        ctx.strokeStyle = "#444";
+        ctx.lineWidth = 6;
+        ctx.beginPath(); ctx.moveTo(laneX, 0); ctx.lineTo(laneX, canvas.height); ctx.stroke();
+        
+        ctx.fillStyle = "#333";
+        for (let j = tracksY - 60; j < canvas.height; j += 60) {
+            ctx.fillRect(laneX - 25, j, 50, 6);
+        }
+    });
+
+    // Draw Coins
+    coins.forEach(c => {
+        ctx.fillStyle = "#ffeb3b";
+        ctx.strokeStyle = "#f57f17";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, c.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(c.x - 3, c.y - 3, 6, 6);
+    });
+
+    // Draw Obstacles
+    obstacles.forEach(o => {
+        ctx.fillStyle = o.color;
+        let startX = o.x - o.width / 2;
+        ctx.fillRect(startX, o.y, o.width, o.height);
+        
+        if (o.type === "train") {
+            ctx.fillStyle = "rgba(0,0,0,0.3)";
+            ctx.fillRect(startX + 6, o.y + 10, o.width - 12, o.height - 20);
+            ctx.fillStyle = "#fff";
+            ctx.fillRect(startX + 8, o.y + o.height - 15, 8, 8);
+            ctx.fillRect(startX + o.width - 16, o.y + o.height - 15, 8, 8);
+        } else {
+            ctx.fillStyle = "#fff";
+            ctx.fillRect(startX, o.y + 12, o.width, 8);
+            ctx.fillRect(startX, o.y + 32, o.width, 8);
+        }
+    });
+
+    // Draw Player
+    let pStartX = player.x - player.width / 2;
+    ctx.fillStyle = player.color;
+    ctx.fillRect(pStartX, player.y, player.width, player.height);
+    
+    ctx.fillStyle = "#fff"; 
+    ctx.fillRect(pStartX + 8, player.y + 12, player.width - 16, 18);
+    ctx.fillStyle = "#ff5722"; 
+    ctx.fillRect(player.x - 8, player.y + player.height, 16, Math.random() * 12 + 6);
+}
+
+function gameLoop() {
+    update();
+    draw();
+    requestAnimationFrame(gameLoop);
+}
+
+function endGame() {
+    isGameOver = true;
+    finalScore.innerText = score;
+    if (score > highScore) {
+        highScore = score;
+        localStorage.setItem("subway_hiScore", highScore);
+        highScoreVal.innerText = highScore;
+    }
+    gameOverScreen.style.display = "block";
+}
+
+function resetGame() {
+    obstacles = [];
+    coins = [];
+    score = 0;
+    gameSpeed = 5.5;
+    currentLane = 1;
+    player.targetX = LANES[currentLane];
+    player.x = LANES[currentLane];
+    scoreVal.innerText = score;
+    gameOverScreen.style.display = "none";
+    isGameOver = false;
+}
+
+gameLoop();
+</script>
+
+</body>
+</html>
